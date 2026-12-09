@@ -891,7 +891,7 @@ show_info_xhttp_reality() {
     enc_path="$(printf '%s' "$path" | sed 's|/|%2F|g')"
     ip="${SERVER_IP:-YOUR_SERVER_IP}"
     # XHTTP 不支持 xtls-rprx-vision，链接不带 flow
-    link="vless://${uuid}@$(format_host "$ip"):${port}?encryption=none&security=reality&sni=${sni}&fp=chrome&pbk=${pbk}&sid=${sid}&type=xhttp&host=${sni}&path=${enc_path}&mode=auto#${node_name}"
+    link="vless://${uuid}@$(format_host "$ip"):${port}?encryption=none&security=reality&sni=${sni}&fp=chrome&pbk=${pbk}&sid=${sid}&type=xhttp&host=${sni}&path=${enc_path}&mode=auto&support-x25519mlkem768=true#${node_name}"
 
     printf '\n%s========== cgg-vless XHTTP + Reality 节点 ==========%s\n' "$C_CYAN" "$C_RESET"
     printf '  模式        : VLESS + XHTTP + Reality\n'
