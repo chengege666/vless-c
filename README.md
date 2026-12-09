@@ -1,6 +1,6 @@
 # cgg-vless
 
-一键搭建 **VLESS + XTLS-Reality** / **VLESS + WebSocket + TLS** / **VLESS + XHTTP + TLS** / **VLESS + XHTTP + Reality** / **VLESS + WS + Cloudflare Tunnel** / **AnyTLS + TLS** / **Hysteria 2** 节点的 Shell 脚本集合，适用于 Ubuntu 20.04+ 与 Debian 11+。
+一键搭建 **VLESS + XTLS-Reality** / **VLESS + WebSocket + TLS** / **VLESS + XHTTP + TLS** / **VLESS + WS + Cloudflare Tunnel** / **AnyTLS + TLS** / **Hysteria 2** 节点的 Shell 脚本集合，适用于 Ubuntu 20.04+ 与 Debian 11+。
 
 VLESS 系列统一使用官方 Xray-core，仅配置 VLESS 协议，不包含 VMess / Trojan 等多余协议；AnyTLS 与 Hysteria 2 因 Xray-core 不支持，使用独立 sing-box 后端。
 
@@ -94,7 +94,7 @@ Hysteria 2 基于 QUIC/UDP，Xray-core 不支持，该模式同样由脚本安�
 
 ## VLESS + XHTTP 模式（总菜单第 6 项）
 
-基于 Xray-core 的 XHTTP 传输层，配置、服务与元信息与其他 Xray 节点并存；仅新增 `inbounds` 条目，不影响已安装节点。安装时先选部署方式：直连 / CDN、Reality 或 Cloudflare Tunnel。
+基于 Xray-core 的 XHTTP 传输层，配置、服务与元信息与其他 Xray 节点并存；仅新增 `inbounds` 条目，不影响已安装节点。安装时先选部署方式：直连 / CDN 或 Cloudflare Tunnel。
 
 ### 直连 / CDN（tag: `vless-xhttp-tls`）
 
@@ -108,22 +108,6 @@ Hysteria 2 基于 QUIC/UDP，Xray-core 不支持，该模式同样由脚本安�
 | CDN | 支持 Cloudflare CDN，要求 Full (strict) |
 
 安装完成后输出 `type=xhttp` 分享链接。若 Xray 配置校验提示不支持 xhttp，请先在总菜单第 `18` 项执行核心更新。
-
-### Reality（tag: `vless-xhttp-reality`）
-
-XHTTP 传输 + Reality 安全层：借用真实站点的 TLS 握手外观伪装，无需域名与证书，未通过验证的探测流量会被转发至伪装站点。安装时交互式填写伪装域名 SNI（默认 `itunes.apple.com`），自动生成 x25519 密钥对与 ShortID。
-
-| 项目 | 说明 |
-|---|---|
-| 是否需要域名 | 不需要（只需填写一个真实可访问的伪装域名作为 SNI） |
-| 证书 | 不需要 |
-| 默认端口 | 443（可自定义） |
-| 传输 | xhttp（`mode: auto`） |
-| 安全层 | `reality`（`security: reality`） |
-| 流控 | **无** —— XHTTP 不支持 `xtls-rprx-vision`，客户端 `flow` 必须留空 |
-| 分享链接 | `type=xhttp&security=reality&sni=...&pbk=...&sid=...&path=...&mode=auto` |
-
-> Reality 与 TCP+Reality 节点并存时使用独立 tag，不会互相覆盖。若伪装站点不可达，Reality 探测回落会失效，建议选择稳定可访问的主流站点。
 
 ### Cloudflare Tunnel（tag: `vless-xhttp-tunnel`）
 

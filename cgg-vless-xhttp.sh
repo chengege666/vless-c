@@ -5,8 +5,6 @@
 # 用    法：sudo bash cgg-vless-xhttp.sh
 # 说    明：
 #   直连 / CDN：需域名 + 证书（acme.sh 申请），Xray 监听公网端口
-#   Reality：无需域名与证书，借用目标站点的 TLS 外观伪装；XHTTP 与 Reality 组合
-#     时 flow 必须留空（XHTTP 不支持 xtls-rprx-vision）
 #   Cloudflare Tunnel：固定 / 临时隧道，Xray 仅监听 127.0.0.1（security: none），
 #     TLS 由 Cloudflare 边缘承担，无需域名证书与入站端口；隧道模式 XHTTP 固定 packet-up
 # ==============================================================================
@@ -21,12 +19,10 @@ readonly INFO_FILE="${CONFIG_DIR}/cgg-vless.info"
 readonly NODES_DIR="${CONFIG_DIR}/nodes"
 # 直连与隧道使用不同 tag，便于与其他节点并存并由总菜单区分
 readonly NODE_TAG_DIRECT="vless-xhttp-tls"
-readonly NODE_TAG_REALITY="vless-xhttp-reality"
 readonly NODE_TAG_TUNNEL="vless-xhttp-tunnel"
 NODE_TAG="${NODE_TAG_DIRECT}"
 NODE_INFO="${NODES_DIR}/${NODE_TAG}.info"
 readonly CERT_DIR="${CONFIG_DIR}/cert"
-readonly DEFAULT_SNI="itunes.apple.com"
 # AnyTLS 使用独立配置，端口冲突检测需要读取
 readonly ANYTLS_CONFIG="/usr/local/etc/sing-box/config.json"
 readonly SERVICE_FILE="/etc/systemd/system/xray.service"
@@ -71,11 +67,6 @@ LISTEN_PORT="443"
 SERVER_IP=""
 RUN_USER="nobody"
 RUN_GROUP="nogroup"
-# Reality 部署相关
-SNI=""
-PRIVATE_KEY=""
-PUBLIC_KEY=""
-SHORT_ID=""
 # 隧道部署相关
 DEPLOY_MODE="direct"
 TUNNEL_TYPE="fixed"
@@ -295,21 +286,6 @@ validate_domain() {
     [[ "$d" =~ ^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$ ]]
 }
 
-# Reality 伪装域名（Xray 会以该站点的 TLS 外观回应探测请求）
-ask_sni() {
-    local input
-    SNI="$DEFAULT_SNI"
-    if [[ -t 0 ]]; then
-        read -r -p "伪装域名 SNI（回车默认 ${DEFAULT_SNI}）：" input
-        input="${input//[[:space:]]/}"
-        if [[ -n "$input" ]]; then
-            validate_domain "$input" || die "域名格式不合法：${input}"
-            SNI="$input"
-        fi
-    fi
-    log "伪装域名 SNI：${SNI}"
-}
-
 ask_domain() {
     local input
     if [[ ! -t 0 ]]; then
@@ -518,20 +494,18 @@ ask_deploy_mode() {
     printf '\n选择部署方式：\n'
     printf '  1) 直连 / CDN（Xray 监听公网端口，需域名与证书）\n'
     printf '  2) Cloudflare Tunnel（固定 / 临时隧道，无需公网端口与证书）\n'
-    printf '  3) Reality（直连，无需域名与证书，借用目标站点 TLS 外观伪装）\n'
     local choice
-    read -r -p "请选择 [1-3]（回车默认 1）：" choice || return 0
+    read -r -p "请选择 [1-2]（回车默认 1）：" choice || return 0
     case "${choice:-1}" in
         1) DEPLOY_MODE="direct" ;;
         2) DEPLOY_MODE="tunnel" ;;
-        3) DEPLOY_MODE="reality" ;;
         *) warn "无效选项，使用直连 / CDN"; DEPLOY_MODE="direct" ;;
     esac
-    case "$DEPLOY_MODE" in
-        tunnel)  log "部署方式：Cloudflare Tunnel" ;;
-        reality) log "部署方式：Reality" ;;
-        *)       log "部署方式：直连 / CDN" ;;
-    esac
+    if [[ "$DEPLOY_MODE" == "tunnel" ]]; then
+        log "部署方式：Cloudflare Tunnel"
+    else
+        log "部署方式：直连 / CDN"
+    fi
 }
 
 # 隧道类型：固定（新建 / 复用）或临时（quick tunnel）
@@ -941,33 +915,6 @@ gen_ws_path() {
     log "XHTTP 路径生成完成：${WS_PATH}"
 }
 
-# Reality x25519 密钥对
-gen_keys() {
-    local out=""
-    if ! out="$("$XRAY_BIN" x25519 2>&1)"; then
-        die "xray x25519 执行失败：${out}"
-    fi
-
-    # 旧版本输出：Private key / Public key
-    # 新版本输出：PrivateKey / Password(公钥) / Hash32
-    PRIVATE_KEY="$(printf '%s\n' "$out" | awk -F: 'tolower($1) ~ /private/ {gsub(/[[:space:]]/, "", $2); print $2; exit}')"
-    PUBLIC_KEY="$(printf '%s\n' "$out" | awk -F: 'tolower($1) ~ /public/ {gsub(/[[:space:]]/, "", $2); print $2; exit}')"
-    if [[ -z "$PUBLIC_KEY" ]]; then
-        PUBLIC_KEY="$(printf '%s\n' "$out" | awk -F: 'tolower($1) ~ /password/ {gsub(/[[:space:]]/, "", $2); print $2; exit}')"
-    fi
-
-    if [[ -z "$PRIVATE_KEY" || -z "$PUBLIC_KEY" ]]; then
-        die "无法解析 xray x25519 输出，请确认 Xray 版本"
-    fi
-    log "Reality 密钥对生成完成"
-}
-
-gen_short_id() {
-    SHORT_ID="$(openssl rand -hex 8)"
-    [[ ${#SHORT_ID} -eq 16 ]] || die "ShortID 生成失败"
-    log "ShortID 生成完成：${SHORT_ID}"
-}
-
 # ------------------------------ cloudflared -----------------------------------
 ensure_cloudflared() {
     if [[ -x "$CFDD_BIN" ]]; then
@@ -1302,74 +1249,6 @@ write_config() {
   ]
 }
 EOF
-    elif [[ "$DEPLOY_MODE" == "reality" ]]; then
-        # Reality：XHTTP 传输 + Reality 安全层，无需域名与证书。
-        # XHTTP 不支持 xtls-rprx-vision，clients.flow 必须留空。
-        cat > "$new_cfg" <<EOF
-{
-  "log": {
-    "loglevel": "warning",
-    "access": "${LOG_DIR}/access.log",
-    "error": "${LOG_DIR}/error.log"
-  },
-  "inbounds": [
-    {
-      "tag": "${NODE_TAG}",
-      "listen": "${LISTEN_ADDR}",
-      "port": ${LISTEN_PORT},
-      "protocol": "vless",
-      "settings": {
-        "clients": [
-          {
-            "id": "${UUID}"
-          }
-        ],
-        "decryption": "none"
-      },
-      "streamSettings": {
-        "network": "xhttp",
-        "security": "reality",
-        "realitySettings": {
-          "show": false,
-          "dest": "${SNI}:443",
-          "xver": 0,
-          "serverNames": [
-            "${SNI}"
-          ],
-          "privateKey": "${PRIVATE_KEY}",
-          "minClientVer": "1.8.2",
-          "shortIds": [
-            "${SHORT_ID}"
-          ]
-        },
-        "xhttpSettings": {
-          "path": "${WS_PATH}",
-          "mode": "auto"
-        }
-      },
-      "sniffing": {
-        "enabled": true,
-        "destOverride": [
-          "http",
-          "tls",
-          "quic"
-        ],
-        "routeOnly": true
-      }
-    }
-  ],
-  "outbounds": [
-    {
-      "protocol": "freedom",
-      "tag": "direct"
-    },
-    {
-      "protocol": "blackhole",
-      "tag": "block"
-    }
-  ]
-}
-EOF
     else
         local listen_addr="$LISTEN_ADDR"
         local listen_port="$LISTEN_PORT"
@@ -1448,17 +1327,6 @@ save_info() {
             printf 'XHTTP_PATH=%s\n' "$WS_PATH"
             printf 'XHTTP_MODE=packet-up\n'
             printf 'TUNNEL_DOMAIN=%s\n' "$TUNNEL_DOMAIN"
-            printf 'NODE_NAME=%s\n' "$NODE_NAME"
-        } > "$NODE_INFO"
-    elif [[ "$DEPLOY_MODE" == "reality" ]]; then
-        {
-            printf 'MODE=xhttp-reality\n'
-            printf 'PORT=%s\n' "$LISTEN_PORT"
-            printf 'UUID=%s\n' "$UUID"
-            printf 'SNI=%s\n' "$SNI"
-            printf 'PUBLIC_KEY=%s\n' "$PUBLIC_KEY"
-            printf 'SHORT_ID=%s\n' "$SHORT_ID"
-            printf 'XHTTP_PATH=%s\n' "$WS_PATH"
             printf 'NODE_NAME=%s\n' "$NODE_NAME"
         } > "$NODE_INFO"
     else
@@ -1645,33 +1513,6 @@ print_result() {
         return 0
     fi
 
-    # Reality 模式：无需域名证书，地址输出服务器 IP
-    if [[ "$DEPLOY_MODE" == "reality" ]]; then
-        ip="${SERVER_IP:-YOUR_SERVER_IP}"
-        enc_path="$(printf '%s' "$WS_PATH" | sed 's|/|%2F|g')"
-        link="vless://${UUID}@$(format_host "$ip"):${LISTEN_PORT}?encryption=none&security=reality&sni=${SNI}&fp=chrome&pbk=${PUBLIC_KEY}&sid=${SHORT_ID}&type=xhttp&host=${SNI}&path=${enc_path}&mode=auto&support-x25519mlkem768=true#${NODE_NAME}"
-
-        printf '\n%s=========== cgg-vless XHTTP+Reality 节点信息 ===========%s\n' "$C_CYAN" "$C_RESET"
-        printf '  节点名称    : %s\n' "$NODE_NAME"
-        printf '  部署方式    : Reality（直连，无需域名证书）\n'
-        printf '  地址 (IP)   : %s\n' "$ip"
-        printf '  端口        : %s\n' "$LISTEN_PORT"
-        printf '  UUID        : %s\n' "$UUID"
-        printf '  传输协议    : xhttp\n'
-        printf '  XHTTP 路径  : %s\n' "$WS_PATH"
-        printf '  XHTTP 模式  : auto\n'
-        printf '  安全类型    : reality\n'
-        printf '  伪装域名 SNI: %s\n' "$SNI"
-        printf '  公钥 (pbk)  : %s\n' "$PUBLIC_KEY"
-        printf '  Short ID    : %s\n' "$SHORT_ID"
-        printf '%s=======================================================%s\n\n' "$C_CYAN" "$C_RESET"
-        printf '%sXHTTP 不支持 xtls-rprx-vision，客户端 flow 请保持为空。%s\n' "$C_YELLOW" "$C_RESET"
-        printf '%s伪装域名需为真实可访问的站点；如被探测，未验证流量会转发至该站点。%s\n\n' "$C_YELLOW" "$C_RESET"
-        printf '%sVLESS 分享链接：%s\n%s\n\n' "$C_GREEN" "$C_RESET" "$link"
-        printf '%s服务管理：systemctl {status|restart|stop} xray%s\n\n' "$C_CYAN" "$C_RESET"
-        return 0
-    fi
-
     ip="${SERVER_IP:-YOUR_SERVER_IP}"
     enc_path="$(printf '%s' "$WS_PATH" | sed 's|/|%2F|g')"
 
@@ -1759,32 +1600,6 @@ main() {
         else
             setup_fixed_tunnel
         fi
-
-        print_result
-        return 0
-    fi
-
-    # ---------------------- Reality 部署 ----------------------
-    if [[ "$DEPLOY_MODE" == "reality" ]]; then
-        # 独立 tag，避免覆盖直连 / CDN 与隧道节点
-        NODE_TAG="$NODE_TAG_REALITY"
-        NODE_INFO="${NODES_DIR}/${NODE_TAG}.info"
-
-        ask_sni
-        ask_node_name
-        ask_listen_port
-
-        ensure_xray
-        gen_uuid
-        gen_ws_path
-        gen_keys
-        gen_short_id
-        write_config
-        write_service
-        start_service
-
-        configure_firewall
-        SERVER_IP="$(get_public_ip)"
 
         print_result
         return 0
