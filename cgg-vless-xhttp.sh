@@ -1649,7 +1649,7 @@ print_result() {
     if [[ "$DEPLOY_MODE" == "reality" ]]; then
         ip="${SERVER_IP:-YOUR_SERVER_IP}"
         enc_path="$(printf '%s' "$WS_PATH" | sed 's|/|%2F|g')"
-        link="vless://${UUID}@$(format_host "$ip"):${LISTEN_PORT}?encryption=none&security=reality&sni=${SNI}&fp=chrome&pbk=${PUBLIC_KEY}&sid=${SHORT_ID}&type=xhttp&host=${SNI}&path=${enc_path}&mode=auto#${NODE_NAME}"
+        link="vless://${UUID}@$(format_host "$ip"):${LISTEN_PORT}?encryption=none&security=reality&sni=${SNI}&fp=chrome&pbk=${PUBLIC_KEY}&sid=${SHORT_ID}&type=xhttp&host=${SNI}&path=${enc_path}&mode=auto&support-x25519mlkem768=true#${NODE_NAME}"
 
         printf '\n%s=========== cgg-vless XHTTP+Reality 节点信息 ===========%s\n' "$C_CYAN" "$C_RESET"
         printf '  节点名称    : %s\n' "$NODE_NAME"
