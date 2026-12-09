@@ -20,6 +20,7 @@ readonly TAG_REALITY="vless-reality"
 readonly TAG_WS="vless-ws-tls"
 readonly TAG_TUNNEL="vless-ws-tunnel"
 readonly TAG_XHTTP="vless-xhttp-tls"
+readonly TAG_XHTTP_REALITY="vless-xhttp-reality"
 readonly TAG_XHTTP_TUNNEL="vless-xhttp-tunnel"
 readonly CERT_DIR="${CONFIG_DIR}/cert"
 readonly SERVICE_FILE="/etc/systemd/system/xray.service"
@@ -341,6 +342,7 @@ read_node_value() {
         "$TAG_WS")      mode="ws" ;;
         "$TAG_TUNNEL")  mode="tunnel" ;;
         "$TAG_XHTTP")   mode="xhttp" ;;
+        "$TAG_XHTTP_REALITY") mode="xhttp-reality" ;;
         "$TAG_XHTTP_TUNNEL") mode="xhttp-tunnel" ;;
         *) return 1 ;;
     esac
@@ -374,6 +376,7 @@ tag_desc() {
         "$TAG_WS")      printf 'VLESS + WS + TLS' ;;
         "$TAG_TUNNEL")  printf 'VLESS + WS + CF Tunnel' ;;
         "$TAG_XHTTP")   printf 'VLESS + XHTTP + TLS' ;;
+        "$TAG_XHTTP_REALITY") printf 'VLESS + XHTTP + Reality' ;;
         "$TAG_XHTTP_TUNNEL") printf 'VLESS + XHTTP + CF Tunnel' ;;
         *)              printf '%s' "$1" ;;
     esac
@@ -382,7 +385,7 @@ tag_desc() {
 # 列出已安装的 Xray 节点 tag（固定顺序）
 xray_node_tags() {
     local t
-    for t in "$TAG_REALITY" "$TAG_WS" "$TAG_TUNNEL" "$TAG_XHTTP" "$TAG_XHTTP_TUNNEL"; do
+    for t in "$TAG_REALITY" "$TAG_WS" "$TAG_TUNNEL" "$TAG_XHTTP" "$TAG_XHTTP_REALITY" "$TAG_XHTTP_TUNNEL"; do
         if inbound_exists "$t"; then
             printf '%s\n' "$t"
         fi
@@ -426,6 +429,10 @@ detect_mode() {
         printf 'xhttp'
         return 0
     fi
+    if inbound_exists "$TAG_XHTTP_REALITY"; then
+        printf 'xhttp-reality'
+        return 0
+    fi
     if inbound_exists "$TAG_XHTTP_TUNNEL"; then
         printf 'xhttp-tunnel'
         return 0
@@ -436,7 +443,9 @@ detect_mode() {
     sec="$(jq -r '.inbounds[0].streamSettings.security // empty' "$CONFIG_FILE" 2>/dev/null || true)"
     net="$(jq -r '.inbounds[0].streamSettings.network // empty' "$CONFIG_FILE" 2>/dev/null || true)"
 
-    if [[ "$sec" == "reality" ]]; then
+    if [[ "$sec" == "reality" && "$net" == "xhttp" ]]; then
+        printf 'xhttp-reality'
+    elif [[ "$sec" == "reality" ]]; then
         printf 'reality'
     elif [[ "$sec" == "tls" && "$net" == "ws" ]]; then
         printf 'ws'
@@ -476,6 +485,7 @@ migrate_legacy_config() {
     sec="$(jq -r ".inbounds[${idx}].streamSettings.security // empty" "$CONFIG_FILE" 2>/dev/null || true)"
     net="$(jq -r ".inbounds[${idx}].streamSettings.network // empty" "$CONFIG_FILE" 2>/dev/null || true)"
     case "${sec}:${net}" in
+        reality:xhttp) tag="$TAG_XHTTP_REALITY" ;;
         reality:*)  tag="$TAG_REALITY" ;;
         tls:ws)     tag="$TAG_WS" ;;
         none:ws)    tag="$TAG_TUNNEL" ;;
@@ -601,6 +611,15 @@ install_xhttp() {
         local ans
         read -r -p "确认覆盖？[y/N]：" ans
         case "$ans" in
+            [Yy]*) ;;
+            *) warn "已取消"; return 1 ;;
+        esac
+    fi
+    if inbound_exists "$TAG_XHTTP_REALITY"; then
+        warn "已安装 XHTTP+Reality 节点，继续安装将覆盖该节点（其他节点不受影响）"
+        local ans_reality
+        read -r -p "确认覆盖？[y/N]：" ans_reality
+        case "$ans_reality" in
             [Yy]*) ;;
             *) warn "已取消"; return 1 ;;
         esac
@@ -837,6 +856,55 @@ show_info_xhttp() {
     printf '  XHTTP 模式  : %s\n' "$mode"
     printf '  SNI         : %s\n' "$domain"
     printf '%s===================================================%s\n\n' "$C_CYAN" "$C_RESET"
+    printf '%sVLESS 分享链接：%s\n%s\n\n' "$C_GREEN" "$C_RESET" "$link"
+}
+
+# XHTTP+Reality 模式（VLESS + XHTTP + Reality）节点信息
+show_info_xhttp_reality() {
+    local port uuid path sni pbk sid priv node_name link ip enc_path out=""
+    if ! inbound_exists "$TAG_XHTTP_REALITY"; then
+        err "未找到 XHTTP+Reality 节点配置"
+        return 1
+    fi
+    port="$(inbound_get "$TAG_XHTTP_REALITY" '.port')"
+    uuid="$(inbound_get "$TAG_XHTTP_REALITY" '.settings.clients[0].id')"
+    path="$(inbound_get "$TAG_XHTTP_REALITY" '.streamSettings.xhttpSettings.path')"
+    sni="$(inbound_get "$TAG_XHTTP_REALITY" '.streamSettings.realitySettings.serverNames[0]')"
+    priv="$(inbound_get "$TAG_XHTTP_REALITY" '.streamSettings.realitySettings.privateKey')"
+    sid="$(inbound_get "$TAG_XHTTP_REALITY" '.streamSettings.realitySettings.shortIds[0]')"
+
+    if [[ -z "$port" || -z "$uuid" || -z "$path" || -z "$sni" || -z "$priv" || -z "$sid" ]]; then
+        err "配置读取不完整，无法生成链接"
+        return 1
+    fi
+
+    node_name="$(read_node_value "$TAG_XHTTP_REALITY" NODE_NAME || true)"
+    [[ -n "$node_name" ]] || node_name="cgg-vless-xhttp"
+    pbk="$(read_node_value "$TAG_XHTTP_REALITY" PUBLIC_KEY || true)"
+    if [[ -z "$pbk" && -x "$XRAY_BIN" ]]; then
+        # 元信息缺失时由私钥反推公钥
+        out="$("$XRAY_BIN" x25519 -i "$priv" 2>&1 || true)"
+        pbk="$(printf '%s\n' "$out" | awk -F: 'tolower($1) ~ /password|public/ {gsub(/[[:space:]]/, "", $2); print $2; exit}')"
+    fi
+    [[ -n "$pbk" ]] || { err "无法取得 Reality 公钥（请检查元信息或 xray 二进制）"; return 1; }
+
+    enc_path="$(printf '%s' "$path" | sed 's|/|%2F|g')"
+    ip="${SERVER_IP:-YOUR_SERVER_IP}"
+    # XHTTP 不支持 xtls-rprx-vision，链接不带 flow
+    link="vless://${uuid}@$(format_host "$ip"):${port}?encryption=none&security=reality&sni=${sni}&fp=chrome&pbk=${pbk}&sid=${sid}&type=xhttp&host=${sni}&path=${enc_path}&mode=auto#${node_name}"
+
+    printf '\n%s========== cgg-vless XHTTP + Reality 节点 ==========%s\n' "$C_CYAN" "$C_RESET"
+    printf '  模式        : VLESS + XHTTP + Reality\n'
+    printf '  节点名称    : %s\n' "$node_name"
+    printf '  地址 (IP)   : %s\n' "$ip"
+    printf '  端口        : %s\n' "$port"
+    printf '  UUID        : %s\n' "$uuid"
+    printf '  XHTTP 路径  : %s\n' "$path"
+    printf '  安全类型    : reality\n'
+    printf '  伪装域名 SNI: %s\n' "$sni"
+    printf '  公钥 (pbk)  : %s\n' "$pbk"
+    printf '  Short ID    : %s\n' "$sid"
+    printf '%s====================================================%s\n\n' "$C_CYAN" "$C_RESET"
     printf '%sVLESS 分享链接：%s\n%s\n\n' "$C_GREEN" "$C_RESET" "$link"
 }
 
@@ -1089,6 +1157,12 @@ show_info() {
         fi
     fi
 
+    if inbound_exists "$TAG_XHTTP_REALITY"; then
+        if show_info_xhttp_reality; then
+            shown=1
+        fi
+    fi
+
     if inbound_exists "$TAG_XHTTP_TUNNEL"; then
         if show_info_xhttp_tunnel; then
             shown=1
@@ -1109,7 +1183,7 @@ show_info() {
                 # 已无 Xray 节点，继续展示 AnyTLS / Hysteria 2
                 ;;
             unknown)
-                err "无法识别当前配置模式（仅支持 Reality / WS+TLS / CF Tunnel / XHTTP+TLS / XHTTP+CF Tunnel）"
+                err "无法识别当前配置模式（仅支持 Reality / WS+TLS / CF Tunnel / XHTTP+TLS / XHTTP+Reality / XHTTP+CF Tunnel）"
                 ;;
             *)
                 err "未找到有效配置"
@@ -1429,6 +1503,10 @@ change_node_name() {
             current="$(read_node_value "$TAG_XHTTP" NODE_NAME || true)"
             [[ -n "$current" ]] || current="cgg-vless-xhttp"
             ;;
+        "$TAG_XHTTP_REALITY")
+            current="$(read_node_value "$TAG_XHTTP_REALITY" NODE_NAME || true)"
+            [[ -n "$current" ]] || current="cgg-vless-xhttp"
+            ;;
         "$TAG_XHTTP_TUNNEL")
             current="$(read_node_value "$TAG_XHTTP_TUNNEL" NODE_NAME || true)"
             [[ -n "$current" ]] || current="cgg-vless-xhttp"
@@ -1464,6 +1542,9 @@ change_node_name() {
             ;;
         "$TAG_XHTTP")
             show_info_xhttp
+            ;;
+        "$TAG_XHTTP_REALITY")
+            show_info_xhttp_reality
             ;;
         "$TAG_XHTTP_TUNNEL")
             show_info_xhttp_tunnel
