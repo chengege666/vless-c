@@ -103,11 +103,11 @@ Hysteria 2 基于 QUIC/UDP，Xray-core 不支持，该模式同样由脚本安�
 | 是否需要域名 | 需要，并解析到本机（证书与 SNI） |
 | 证书 | Let's Encrypt（acme.sh），或复用 `/usr/local/etc/xray/cert` |
 | 默认端口 | 443（可自定义，NAT 机填映射范围内的端口） |
-| 传输 | xhttp（`mode: auto`，ALPN `h2` / `http/1.1`） |
+| 传输 | xhttp（`mode: auto`，`xPaddingBytes: 100-1000`，ALPN `h2` / `http/1.1`） |
 | 客户端 | 支持 XHTTP 的 Xray 内核（v2rayN / v2rayNG / sing-box 等较新版本） |
 | CDN | 支持 Cloudflare CDN，要求 Full (strict) |
 
-安装完成后输出 `type=xhttp` 分享链接。若 Xray 配置校验提示不支持 xhttp，请先在总菜单第 `18` 项执行核心更新。
+安装完成后输出 `type=xhttp` 分享链接，链接通过 `extra` 参数携带 `{"xPaddingBytes":"100-1000"}`（URL 编码）。若 Xray 配置校验提示不支持 xhttp，请先在总菜单第 `18` 项执行核心更新。
 
 ### Cloudflare Tunnel（tag: `vless-xhttp-tunnel`）
 
@@ -116,6 +116,7 @@ Xray 仅监听 `127.0.0.1` 本地端口（默认 8002），`security: none`，TL
 | 项目 | 说明 |
 |---|---|
 | XHTTP 模式 | 固定 `packet-up`（`stream-one` 需 CF 开启 gRPC，临时隧道不支持） |
+| XHTTP 填充 | `xPaddingBytes: 100-1000`（分享链接通过 `extra` 参数携带） |
 | 客户端端口 | 443，链接 `type=xhttp&mode=packet-up&security=tls` |
 | 防火墙 | 无需放行任何入站端口 |
 | 隧道服务 | 与 WS 隧道共用 `cloudflared` / `cgg-quick-tunnel`，两类临时隧道不能同时各跑一个 |

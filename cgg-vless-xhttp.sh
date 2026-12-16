@@ -32,6 +32,10 @@ readonly ACME_BIN="${ACME_HOME}/acme.sh"
 # Cloudflare 支持的 HTTPS 端口（回源提示用）
 readonly CF_HTTPS_PORTS="443 2053 2083 2087 2096 8443"
 readonly DEFAULT_NODE_NAME="cgg-vless-xhttp"
+# XHTTP 数据包随机填充范围（服务端 xhttpSettings 与客户端链接 extra 保持一致）
+readonly XHTTP_PADDING="100-1000"
+# 分享链接 extra 参数的 URL 编码值：{"xPaddingBytes":"100-1000"}
+readonly XHTTP_EXTRA_ENC='%7B%22xPaddingBytes%22%3A%22100-1000%22%7D'
 # Cloudflare Tunnel（与 WS 隧道共用 cloudflared / cgg-quick-tunnel 服务）
 readonly CFDD_BIN="/usr/local/bin/cloudflared"
 readonly CFDD_URL_BASE="https://github.com/cloudflare/cloudflared/releases/latest/download"
@@ -1223,7 +1227,8 @@ write_config() {
         "security": "none",
         "xhttpSettings": {
           "path": "${WS_PATH}",
-          "mode": "packet-up"
+          "mode": "packet-up",
+          "xPaddingBytes": "${XHTTP_PADDING}"
         }
       },
       "sniffing": {
@@ -1280,7 +1285,8 @@ EOF
         "security": "tls",${tls_block}
         "xhttpSettings": {
           "path": "${WS_PATH}",
-          "mode": "auto"
+          "mode": "auto",
+          "xPaddingBytes": "${XHTTP_PADDING}"
         }
       },
       "sniffing": {
@@ -1469,7 +1475,7 @@ print_result() {
             TUNNEL_DOMAIN="YOUR_TUNNEL_DOMAIN"
         fi
         enc_path="$(printf '%s' "$WS_PATH" | sed 's|/|%2F|g')"
-        link="vless://${UUID}@${TUNNEL_DOMAIN}:443?encryption=none&security=tls&sni=${TUNNEL_DOMAIN}&fp=chrome&type=xhttp&host=${TUNNEL_DOMAIN}&path=${enc_path}&mode=packet-up#${NODE_NAME}"
+        link="vless://${UUID}@${TUNNEL_DOMAIN}:443?encryption=none&security=tls&sni=${TUNNEL_DOMAIN}&fp=chrome&type=xhttp&host=${TUNNEL_DOMAIN}&path=${enc_path}&mode=packet-up&extra=${XHTTP_EXTRA_ENC}#${NODE_NAME}"
 
         local tunnel_label
         if [[ "$TUNNEL_TYPE" == "quick" ]]; then
@@ -1489,6 +1495,7 @@ print_result() {
         printf '  传输协议    : xhttp\n'
         printf '  XHTTP 路径  : %s\n' "$WS_PATH"
         printf '  XHTTP 模式  : packet-up\n'
+        printf '  XHTTP 填充  : %s\n' "$XHTTP_PADDING"
         printf '  本地回源    : 127.0.0.1:%s\n' "$LOCAL_PORT"
         printf '  SNI         : %s\n' "$TUNNEL_DOMAIN"
         printf '%s============================================================%s\n\n' "$C_CYAN" "$C_RESET"
@@ -1523,7 +1530,7 @@ print_result() {
     fi
 
     # CDN / 直连模式：地址默认输出源站 IP，套 CDN 时客户端改用优选域名/IP
-    link="vless://${UUID}@$(format_host "$ip"):${LISTEN_PORT}?encryption=none&security=tls&sni=${DOMAIN}&fp=chrome&type=xhttp&host=${DOMAIN}&path=${enc_path}&mode=auto&alpn=h2#${NODE_NAME}"
+    link="vless://${UUID}@$(format_host "$ip"):${LISTEN_PORT}?encryption=none&security=tls&sni=${DOMAIN}&fp=chrome&type=xhttp&host=${DOMAIN}&path=${enc_path}&mode=auto&extra=${XHTTP_EXTRA_ENC}&alpn=h2#${NODE_NAME}"
 
     printf '\n%s============== cgg-vless XHTTP+TLS 节点信息 ==============%s\n' "$C_CYAN" "$C_RESET"
     printf '  节点名称    : %s\n' "$NODE_NAME"
@@ -1535,6 +1542,7 @@ print_result() {
     printf '  传输协议    : xhttp\n'
     printf '  XHTTP 路径  : %s\n' "$WS_PATH"
     printf '  XHTTP 模式  : auto\n'
+    printf '  XHTTP 填充  : %s\n' "$XHTTP_PADDING"
     printf '  安全类型    : tls\n'
     printf '  SNI         : %s\n' "$DOMAIN"
     printf '  证书路径    : %s\n' "$CERT_DIR"

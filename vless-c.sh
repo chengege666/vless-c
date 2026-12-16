@@ -48,6 +48,10 @@ readonly SCRIPT_TUNNEL="cgg-vless-tunnel.sh"
 readonly SCRIPT_ANYTLS="cgg-vless-anytls.sh"
 readonly SCRIPT_HS2="cgg-vless-hysteria2.sh"
 readonly SCRIPT_XHTTP="cgg-vless-xhttp.sh"
+# XHTTP 数据包随机填充范围（与服务端 xhttpSettings 保持一致）
+readonly XHTTP_PADDING="100-1000"
+# 分享链接 extra 参数的 URL 编码值：{"xPaddingBytes":"100-1000"}
+readonly XHTTP_EXTRA_ENC='%7B%22xPaddingBytes%22%3A%22100-1000%22%7D'
 
 # ------------------------------ 颜色定义 --------------------------------------
 if [[ -t 1 ]]; then
@@ -824,7 +828,7 @@ show_info_xhttp() {
     fi
 
     ip="${SERVER_IP:-YOUR_SERVER_IP}"
-    link="vless://${uuid}@$(format_host "$ip"):${port}?encryption=none&security=tls&sni=${domain}&fp=chrome&type=xhttp&host=${domain}&path=${enc_path}&mode=${mode}&alpn=h2#${node_name}"
+    link="vless://${uuid}@$(format_host "$ip"):${port}?encryption=none&security=tls&sni=${domain}&fp=chrome&type=xhttp&host=${domain}&path=${enc_path}&mode=${mode}&extra=${XHTTP_EXTRA_ENC}&alpn=h2#${node_name}"
 
     printf '\n%s============ cgg-vless XHTTP + TLS 节点 ============%s\n' "$C_CYAN" "$C_RESET"
     printf '  模式        : VLESS + XHTTP + TLS\n'
@@ -835,6 +839,7 @@ show_info_xhttp() {
     printf '  UUID        : %s\n' "$uuid"
     printf '  XHTTP 路径  : %s\n' "$path"
     printf '  XHTTP 模式  : %s\n' "$mode"
+    printf '  XHTTP 填充  : %s\n' "$XHTTP_PADDING"
     printf '  SNI         : %s\n' "$domain"
     printf '%s===================================================%s\n\n' "$C_CYAN" "$C_RESET"
     printf '%sVLESS 分享链接：%s\n%s\n\n' "$C_GREEN" "$C_RESET" "$link"
@@ -882,7 +887,7 @@ show_info_xhttp_tunnel() {
     fi
 
     enc_path="$(printf '%s' "$path" | sed 's|/|%2F|g')"
-    link="vless://${uuid}@${domain}:443?encryption=none&security=tls&sni=${domain}&fp=chrome&type=xhttp&host=${domain}&path=${enc_path}&mode=${mode}#${node_name}"
+    link="vless://${uuid}@${domain}:443?encryption=none&security=tls&sni=${domain}&fp=chrome&type=xhttp&host=${domain}&path=${enc_path}&mode=${mode}&extra=${XHTTP_EXTRA_ENC}#${node_name}"
 
     printf '\n%s======== cgg-vless XHTTP + CF Tunnel 节点 ========%s\n' "$C_CYAN" "$C_RESET"
     printf '  模式        : VLESS + XHTTP + CF Tunnel\n'
@@ -893,6 +898,7 @@ show_info_xhttp_tunnel() {
     printf '  UUID        : %s\n' "$uuid"
     printf '  XHTTP 路径  : %s\n' "$path"
     printf '  XHTTP 模式  : %s\n' "$mode"
+    printf '  XHTTP 填充  : %s\n' "$XHTTP_PADDING"
     printf '  本地回源    : 127.0.0.1:%s\n' "$port"
     printf '  SNI         : %s\n' "$domain"
     printf '%s====================================================%s\n\n' "$C_CYAN" "$C_RESET"
